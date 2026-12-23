@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -543,7 +544,7 @@ fun ProfileModelsScreen(
                                         )
                                     }
                                     val lastVerified = if (preferences.lastModelsVerifiedAt > 0L) {
-                                        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                                        SimpleDateFormat("MMM d, HH:mm", LocalLocale.current.platformLocale)
                                             .format(Date(preferences.lastModelsVerifiedAt))
                                     } else "Never"
                                     Text(

@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.zip.ZipInputStream
 
 data class ToolchainReport(
     val checks: List<Pair<String, Boolean>>,
@@ -43,7 +44,10 @@ data class ProjectValidationResult(
         warnings.forEach { appendLine("[WARN] $it") }
         errors.forEach { appendLine("[FAIL] $it") }
         appendLine()
-        appendLine(if (isValid) "Validation PASSED (${passedChecks.size} checks ok, ${warnings.size} warnings)." else "Validation FAILED (${errors.size} errors).")
+        appendLine(
+            if (isValid) "Validation PASSED (${passedChecks.size} checks ok, ${warnings.size} warnings)."
+            else "Validation FAILED (${errors.size} errors)."
+        )
     }
 }
 
@@ -83,7 +87,7 @@ class BuildAndDownloadsManager(
             "All toolchain binaries appear present in PATH."
         } else {
             "Standard Android app sandboxes do not bundle JDK, Gradle, or the Android SDK. " +
-                "Use 'Generate CI Workflow' to compile real Debug/Release APKs on GitHub Actions, " +
+                "Use 'Generate CI Workflow' to compile real Debug APKs on GitHub Actions, " +
                 "then import/verify the resulting APK here to save it in Downloads/MayaProjects/."
         }
         return ToolchainReport(checks, allPresent, summary)
@@ -120,42 +124,41 @@ class BuildAndDownloadsManager(
             val rootGradle = File(root, "build.gradle.kts").takeIf { it.exists() }
                 ?: File(root, "build.gradle").takeIf { it.exists() }
             if (rootGradle != null) passed.add("${rootGradle.name} found")
-            else errors.add("Missing root build.gradle.kts")
+            else warnings.add("Root build.gradle.kts not found")
 
             val appGradle = File(root, "app/build.gradle.kts").takeIf { it.exists() }
                 ?: File(root, "app/build.gradle").takeIf { it.exists() }
             if (appGradle != null) {
-                val txt = appGradle.readText()
                 passed.add("app/${appGradle.name} found")
-                if (txt.contains("compileSdk")) passed.add("compileSdk declared")
-                else warnings.add("compileSdk missing in app/${appGradle.name}")
-                if (txt.contains("applicationId")) passed.add("applicationId declared")
-                else warnings.add("applicationId missing in app/${appGradle.name}")
-                if (txt.contains("compose", ignoreCase = true)) passed.add("Jetpack Compose configuration detected")
+                val content = runCatching { appGradle.readText() }.getOrDefault("")
+                if (expectedPackage.isNotBlank() && content.contains(expectedPackage)) {
+                    passed.add("Package ID '$expectedPackage' referenced in app module")
+                }
             } else {
-                errors.add("Missing app/build.gradle.kts")
+                errors.add("Missing app/build.gradle.kts / app/build.gradle")
             }
 
             val manifest = File(root, "app/src/main/AndroidManifest.xml")
             if (manifest.exists()) {
-                val mText = manifest.readText()
                 passed.add("AndroidManifest.xml found")
-                if (mText.contains("android.intent.action.MAIN")) passed.add("Launcher MAIN activity declared")
-                else warnings.add("No MAIN launcher intent-filter detected in AndroidManifest.xml")
+                val xml = runCatching { manifest.readText() }.getOrDefault("")
+                if (xml.contains("<manifest")) passed.add("Manifest root tag valid")
+                else errors.add("AndroidManifest.xml missing <manifest> root tag")
             } else {
                 errors.add("Missing app/src/main/AndroidManifest.xml")
             }
 
-            val srcFiles = File(root, "app/src/main/java").walkTopDown()
-                .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }.toList()
-            if (srcFiles.isNotEmpty()) passed.add("${srcFiles.size} Kotlin/Java source file(s) present")
-            else errors.add("No Kotlin/Java source files found under app/src/main/java")
+            val wrapperProps = File(root, "gradle/wrapper/gradle-wrapper.properties")
+            if (wrapperProps.exists()) passed.add("gradle-wrapper.properties found")
+            else warnings.add("gradle/wrapper/gradle-wrapper.properties missing (CI will install or require wrapper)")
 
-            if (!expectedPackage.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$"))) {
-                warnings.add("Package name '$expectedPackage' may not follow standard reverse-DNS format.")
-            }
-
-            ProjectValidationResult(errors.isEmpty(), "ANDROID_COMPOSE", passed, warnings, errors)
+            ProjectValidationResult(
+                isValid = errors.isEmpty(),
+                projectKind = "ANDROID_GRADLE",
+                passedChecks = passed,
+                warnings = warnings,
+                errors = errors
+            )
         }
 
     suspend fun generateGitHubActionsWorkflow(
@@ -163,160 +166,177 @@ class BuildAndDownloadsManager(
         projectName: String,
         packageName: String
     ): Result<File> = withContext(Dispatchers.IO) {
-        val workflow = """
-            name: Build Android APK ($projectName)
+        runCatching {
+            val root = fileManager.getProjectRoot(projectId)
+            val workflowDir = File(root, ".github/workflows").apply { mkdirs() }
+            val workflowFile = File(workflowDir, "android-build.yml")
+            val safeName = projectName.replace(Regex("[^A-Za-z0-9_-]"), "-").trim('-').ifBlank { "android-app" }
+            val yaml = """
+                name: Android Debug APK Build ($safeName)
 
-            on:
-              push:
-                branches: [ main, master ]
-              workflow_dispatch:
+                on:
+                  push:
+                    branches: [ "main" ]
+                  workflow_dispatch:
 
-            jobs:
-              build-apk:
-                runs-on: ubuntu-latest
-                steps:
-                  - name: Checkout source
-                    uses: actions/checkout@v4
+                permissions:
+                  contents: read
 
-                  - name: Set up JDK 17
-                    uses: actions/setup-java@v4
-                    with:
-                      distribution: 'temurin'
-                      java-version: '17'
+                jobs:
+                  build-debug-apk:
+                    runs-on: ubuntu-latest
+                    steps:
+                      - name: Checkout repository
+                        uses: actions/checkout@v4
 
-                  - name: Setup Android SDK
-                    uses: android-actions/setup-android@v3
+                      - name: Set up JDK 17
+                        uses: actions/setup-java@v4
+                        with:
+                          distribution: 'temurin'
+                          java-version: '17'
+                          cache: 'gradle'
 
-                  - name: Setup Gradle
-                    uses: gradle/actions/setup-gradle@v4
+                      - name: Set up Android SDK
+                        uses: android-actions/setup-android@v4
 
-                  - name: Build Debug APK ($packageName)
-                    run: gradle assembleDebug --stacktrace
+                      - name: Grant execute permission for gradlew
+                        run: |
+                          chmod +x gradlew
 
-                  - name: Upload Debug APK artifact
-                    uses: actions/upload-artifact@v4
-                    with:
-                      name: ${projectName.replace(Regex("[^A-Za-z0-9_-]"), "-")}-debug-apk
-                      path: app/build/outputs/apk/debug/*.apk
-        """.trimIndent()
+                      - name: Run unit tests
+                        run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
-        val signingGuide = """
-            # Release Signing Guide — $projectName
+                      - name: Build Debug APK
+                        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 
-            Debug APKs are signed with Android's auto-generated debug certificate.
-            Release APKs require your own private upload keystore and must NEVER hardcode passwords.
+                      - name: Verify APK output
+                        run: test -s app/build/outputs/apk/debug/app-debug.apk
 
-            Store these as GitHub Actions Secrets:
-            - `RELEASE_KEYSTORE_BASE64`: Base64 of your `.jks` keystore
-            - `STORE_PASSWORD`: Keystore password
-            - `KEY_ALIAS`: Upload key alias
-            - `KEY_PASSWORD`: Private key password
+                      - name: Upload Debug APK
+                        uses: actions/upload-artifact@v4
+                        with:
+                          name: ${safeName}-debug-b${'$'}{{ github.run_number }}
+                          path: app/build/outputs/apk/debug/app-debug.apk
+                          retention-days: 30
+            """.trimIndent()
+            workflowFile.writeText(yaml, Charsets.UTF_8)
 
-            Once the GitHub Actions workflow completes, download the `.apk` artifact and use
-            **Maya AI Studio -> Downloads & APKs -> Import & Verify APK** to inspect its package
-            metadata and save a verified copy into `Downloads/MayaProjects/`.
-        """.trimIndent()
+            val docsFile = File(root, "RELEASE_SIGNING.md")
+            docsFile.writeText(
+                """
+                # Signing & CI Notes for $projectName
 
-        val ciResult = fileManager.writeFile(projectId, ".github/workflows/android-build.yml", workflow)
-        fileManager.writeFile(projectId, "RELEASE_SIGNING.md", signingGuide)
-        ciResult
+                Package ID: `$packageName`
+
+                - Debug builds generated by GitHub Actions use either a `DEBUG_KEYSTORE_BASE64` secret or a temporary ephemeral debug keystore.
+                - Never commit `.jks`, `.keystore`, `local.properties`, or API keys to version control.
+                - Download built APKs from **GitHub Actions → Workflow Run → Artifacts**.
+                """.trimIndent(),
+                Charsets.UTF_8
+            )
+            workflowFile
+        }
     }
 
-    /**
-     * Reads a real APK from a user-selected SAF stream, verifies it as a readable Android archive
-     * using PackageManager.getPackageArchiveInfo, and saves it into Downloads/MayaProjects/.
-     */
     suspend fun importVerifyAndSaveApkToDownloads(
         inputStream: InputStream,
-        originalFileName: String
+        requestedFileName: String
     ): Result<SavedApkResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val safeName = sanitizeApkName(originalFileName)
-            val tempFile = File(fileManager.exportsDir, "verify_${System.currentTimeMillis()}_$safeName")
-            tempFile.outputStream().use { out -> inputStream.copyTo(out) }
+        val tempFile = File(context.cacheDir, "verify_${System.currentTimeMillis()}.apk")
+        try {
+            inputStream.use { ins ->
+                tempFile.outputStream().use { outs -> ins.copyTo(outs) }
+            }
+            if (!tempFile.exists() || tempFile.length() < 100L) {
+                return@withContext Result.failure(IllegalArgumentException("File is empty or too small to be a valid APK."))
+            }
 
-            val sizeBytes = tempFile.length()
-            if (sizeBytes < 4096L) {
-                tempFile.delete()
-                throw IllegalArgumentException("Selected file is too small to be a valid APK binary ($sizeBytes bytes).")
+            // Basic ZIP/APK structural verification
+            var hasManifest = false
+            runCatching {
+                ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (entry.name == "AndroidManifest.xml") {
+                            hasManifest = true
+                            break
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
             }
-            // Verify ZIP magic bytes (PK\x03\x04) to ensure it's never an HTML page or link
-            val magic = tempFile.inputStream().use { ins ->
-                val b = ByteArray(4)
-                val r = ins.read(b)
-                if (r == 4) b else ByteArray(0)
-            }
-            if (magic.size < 4 || magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
-                tempFile.delete()
-                throw IllegalArgumentException("Selected file is not a valid APK/ZIP archive (might be HTML or corrupted).")
+            if (!hasManifest) {
+                return@withContext Result.failure(IllegalArgumentException("Selected file does not contain AndroidManifest.xml (not a valid APK)."))
             }
 
             val pkgInfo = runCatching {
-                context.packageManager.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getPackageArchiveInfo(
+                        tempFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(0)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                }
             }.getOrNull()
-            if (pkgInfo == null) {
-                tempFile.delete()
-                throw IllegalArgumentException("Android PackageManager could not read an AndroidManifest inside this APK.")
-            }
 
-            val savedUri = saveFileToDownloadsMayaProjects(tempFile, safeName)
-            val relPath = "${Environment.DIRECTORY_DOWNLOADS}/MayaProjects/$safeName"
-            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else {
+            val cleanName = requestedFileName
+                .substringAfterLast('/')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+                .ifBlank { "MayaApp-debug.apk" }
+
+            val relativeDir = "${Environment.DIRECTORY_DOWNLOADS}/MayaProjects"
+            val savedUri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext Result.failure(IllegalStateException("MediaStore could not create APK entry in Downloads/MayaProjects/."))
+                resolver.openOutputStream(uri)?.use { outs ->
+                    tempFile.inputStream().use { ins -> ins.copyTo(outs) }
+                } ?: return@withContext Result.failure(IllegalStateException("Failed to open output stream for Downloads entry."))
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                uri
+            } else {
                 @Suppress("DEPRECATION")
-                pkgInfo.versionCode.toLong()
+                val targetDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MayaProjects")
+                targetDir.mkdirs()
+                val dest = File(targetDir, cleanName)
+                tempFile.copyTo(dest, overwrite = true)
+                Uri.fromFile(dest)
             }
 
-            SavedApkResult(
-                displayName = safeName,
-                uriString = savedUri.toString(),
-                relativePath = relPath,
-                sizeBytes = sizeBytes,
-                packageName = pkgInfo.packageName,
-                versionName = pkgInfo.versionName,
-                versionCode = versionCode
+            val vCode = pkgInfo?.let {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode
+                else {
+                    @Suppress("DEPRECATION")
+                    it.versionCode.toLong()
+                }
+            }
+
+            Result.success(
+                SavedApkResult(
+                    displayName = cleanName,
+                    uriString = savedUri.toString(),
+                    relativePath = "$relativeDir/$cleanName",
+                    sizeBytes = tempFile.length(),
+                    packageName = pkgInfo?.packageName,
+                    versionName = pkgInfo?.versionName,
+                    versionCode = vCode
+                )
             )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { tempFile.delete() }
         }
-    }
-
-    private fun saveFileToDownloadsMayaProjects(sourceFile: File, desiredName: String): Uri {
-        val resolver = context.contentResolver
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, desiredName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MayaProjects")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Failed to create entry in Downloads/MayaProjects/")
-            resolver.openOutputStream(uri)?.use { out ->
-                sourceFile.inputStream().use { inp -> inp.copyTo(out) }
-            } ?: throw IllegalStateException("Could not open Downloads output stream.")
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            uri
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "MayaProjects"
-            ).apply { mkdirs() }
-            var outFile = File(dir, desiredName)
-            var counter = 1
-            while (outFile.exists()) {
-                val base = desiredName.removeSuffix(".apk")
-                outFile = File(dir, "$base-$counter.apk")
-                counter++
-            }
-            sourceFile.copyTo(outFile, overwrite = false)
-            Uri.fromFile(outFile)
-        }
-    }
-
-    private fun sanitizeApkName(raw: String): String {
-        val base = raw.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "-")
-            .trim('-').ifBlank { "MayaApp-debug.apk" }
-        return if (base.lowercase().endsWith(".apk")) base else "$base.apk"
     }
 }

@@ -261,11 +261,13 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.weight(1f),
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0)
-                            ) { _ ->
+                            ) { innerPadding ->
                                 NavHost(
                                     navController = navController,
                                     startDestination = startDestination,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(innerPadding)
                                 ) {
                                     composable(MayaRoutes.ROUTE_API_SETUP) {
                                         ApiSetupScreen(
