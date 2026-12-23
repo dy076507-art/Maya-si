@@ -1,0 +1,6 @@
+{
+  "name": "Maya AI Studio",
+  "description": "Native Android AI development studio with Gemini chat, live voice, multi-file code editor, ZIP manager, workspace terminal, CI build workflow, and live preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="maya_obsidian">#FF07090F</color>
+    <color name="maya_surface">#FF0F1420</color>
+    <color name="maya_cyan">#FF22D3EE</color>
+    <color name="maya_violet">#FFA78BFA</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

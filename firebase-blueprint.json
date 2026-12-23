@@ -1,0 +1,69 @@
+{
+  "entities": {
+    "CloudConversation": {
+      "title": "CloudConversation",
+      "description": "Synced AI conversation metadata stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Conversation title (1-120 chars)." },
+        "modelId": { "type": "string", "description": "Active Gemini model ID." },
+        "projectId": { "type": "string", "description": "Optional associated workspace project ID." },
+        "archived": { "type": "boolean", "description": "Whether the conversation is archived." },
+        "lastMessagePreview": { "type": "string", "description": "Short summary preview of the latest message." },
+        "messageCount": { "type": "integer", "description": "Count of messages in the conversation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "modelId", "archived", "messageCount", "createdAt", "updatedAt"]
+    },
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Synced project metadata (source files remain in app-private storage / exported ZIPs).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Project display name." },
+        "packageName": { "type": "string", "description": "Package identifier for Android projects." },
+        "projectType": { "type": "string", "enum": ["ANDROID_COMPOSE", "WEB_PREVIEW"], "description": "Workspace template type." },
+        "iconKey": { "type": "string", "description": "Icon identifier key." },
+        "archived": { "type": "boolean", "description": "Archive state." },
+        "lastBuildStatus": { "type": "string", "description": "Latest validation or CI status string." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp." }
+      },
+      "required": ["userId", "name", "packageName", "projectType", "archived", "lastBuildStatus", "createdAt", "updatedAt"]
+    },
+    "CloudProfile": {
+      "title": "CloudProfile",
+      "description": "User profile preferences synced across devices (API keys are NEVER synced).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "fullName": { "type": "string", "description": "User full name." },
+        "displayName": { "type": "string", "description": "Display handle." },
+        "aboutMe": { "type": "string", "description": "Short bio." },
+        "customInstructions": { "type": "string", "description": "Default system instructions for Maya." },
+        "preferredLanguage": { "type": "string", "enum": ["AUTO", "ENGLISH", "HINDI", "HINGLISH"], "description": "Preferred conversation language." },
+        "themeMode": { "type": "string", "enum": ["OBSIDIAN_CYAN", "GRAPHITE_VIOLET", "DAYLIGHT_STUDIO"], "description": "Selected IDE theme." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp." }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "themeMode", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/CloudConversation" },
+      "description": "Per-user synced chat conversations."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Per-user synced workspace project metadata."
+    },
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/CloudProfile" },
+      "description": "Per-user synced profile preferences (API keys excluded)."
+    }
+  }
+}
