@@ -1,6 +1,6 @@
 package com.example.core.terminal
 
-import com.example.core.build.BuildAndDownloadsManager
+import com.example.core.builder.BuildAndDownloadsManager
 import com.example.core.workspace.WorkspaceFileManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

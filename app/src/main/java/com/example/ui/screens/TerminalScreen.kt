@@ -65,8 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.core.build.ProjectValidationResult
-import com.example.core.build.ToolchainReport
+import com.example.core.builder.ProjectValidationResult
+import com.example.core.builder.ToolchainReport
 import com.example.core.database.BuildRecordEntity
 import com.example.core.database.ProjectEntity
 import com.example.core.database.TerminalSessionEntity

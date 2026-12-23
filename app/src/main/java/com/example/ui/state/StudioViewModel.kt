@@ -7,9 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
-import com.example.core.build.ProjectValidationResult
-import com.example.core.build.SavedApkResult
-import com.example.core.build.ToolchainReport
+import com.example.core.builder.ProjectValidationResult
+import com.example.core.builder.SavedApkResult
+import com.example.core.builder.ToolchainReport
 import com.example.core.database.BuildRecordEntity
 import com.example.core.database.ConversationEntity
 import com.example.core.database.MessageEntity

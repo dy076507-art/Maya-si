@@ -1,7 +1,7 @@
 package com.example
 
 import android.app.Application
-import com.example.core.build.BuildAndDownloadsManager
+import com.example.core.builder.BuildAndDownloadsManager
 import com.example.core.database.MayaDatabase
 import com.example.core.firebase.FirestoreSyncRepository
 import com.example.core.network.GeminiRestClient

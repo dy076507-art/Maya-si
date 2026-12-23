@@ -1,4 +1,4 @@
-package com.example.core.build
+package com.example.core.builder
 
 import android.content.ContentValues
 import android.content.Context
@@ -64,6 +64,9 @@ data class SavedApkResult(
 /**
  * Real Build Engine validator, GitHub Actions CI workflow generator,
  * and MediaStore Downloads/MayaProjects/ APK verification & storage manager.
+ *
+ * Lives under `core/builder` (not `core/build`) so snapshot/sync filters
+ * that ignore folders named `build/` never remove this source file.
  */
 class BuildAndDownloadsManager(
     private val context: Context,
@@ -189,19 +192,18 @@ class BuildAndDownloadsManager(
                       - name: Checkout repository
                         uses: actions/checkout@v4
 
-                      - name: Set up JDK 17
+                      - name: Set up JDK 21
                         uses: actions/setup-java@v4
                         with:
                           distribution: 'temurin'
-                          java-version: '17'
+                          java-version: '21'
                           cache: 'gradle'
 
                       - name: Set up Android SDK
                         uses: android-actions/setup-android@v4
 
                       - name: Grant execute permission for gradlew
-                        run: |
-                          chmod +x gradlew
+                        run: chmod +x gradlew
 
                       - name: Run unit tests
                         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
